@@ -1,0 +1,14 @@
+{
+  "name": "lifeflow",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LifeFlow - Personal Life Organizer (Full-Stack + Encrypted SQLite + Admin + MCP Server)",
+  "scripts": {
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "start:backend": "npm --prefix backend start",
+    "start:mcp": "npm --prefix backend run mcp",
+    "build:frontend": "npm --prefix frontend run build",
+    "test:backend": "npm --prefix backend test"
+  }
+}
