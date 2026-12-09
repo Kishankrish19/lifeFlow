@@ -80,12 +80,42 @@ export function getOpenApiSpec(baseUrl = 'http://localhost:5000') {
         get: { summary: 'List user MCP tokens', responses: { 200: { description: 'Tokens' } } },
         post: { summary: 'Create scoped MCP token', responses: { 201: { description: 'Created' } } },
       },
+      '/ai/goal-plan': {
+        post: { summary: 'AI Planner: preview goal breakdown into milestones, tasks & habit', responses: { 200: { description: 'Plan preview' } } },
+      },
+      '/ai/goal-plan/apply': {
+        post: { summary: 'AI Planner: save approved goal plan', responses: { 201: { description: 'Saved' } } },
+      },
+      '/ai/daily-schedule': {
+        post: { summary: 'AI Planner: propose conflict-free calendar blocks for tasks', responses: { 200: { description: 'Schedule preview' } } },
+      },
+      '/ai/daily-schedule/apply': {
+        post: { summary: 'AI Planner: schedule approved calendar blocks', responses: { 201: { description: 'Scheduled' } } },
+      },
+      '/ai/weekly-review': {
+        get: { summary: 'AI Planner: synthesized cross-module weekly productivity review', responses: { 200: { description: 'Review' } } },
+      },
+      '/admin/overview': {
+        get: { summary: 'Admin: system telemetry, encrypted record counts & AI/MCP metrics', responses: { 200: { description: 'Overview' } } },
+      },
       '/admin/settings': {
-        get: { summary: 'Admin: get system & SMTP configuration', responses: { 200: { description: 'Settings' } } },
-        put: { summary: 'Admin: update SMTP, security, MCP & app settings', responses: { 200: { description: 'Updated' } } },
+        get: { summary: 'Admin: get system, AI/MCP & SMTP configuration', responses: { 200: { description: 'Settings' } } },
+        put: { summary: 'Admin: update SMTP, AI/MCP, security & app settings', responses: { 200: { description: 'Updated' } } },
       },
       '/admin/settings/test-email': {
         post: { summary: 'Admin: send SMTP test email', responses: { 200: { description: 'Sent' } } },
+      },
+      '/admin/users': {
+        get: { summary: 'Admin: list users with role, active status, tasks & session counts', responses: { 200: { description: 'Users' } } },
+      },
+      '/admin/users/{id}/revoke-sessions': {
+        post: { summary: 'Admin: force-revoke all refresh sessions for a user', responses: { 200: { description: 'Revoked' } } },
+      },
+      '/admin/mcp-tokens': {
+        get: { summary: 'Admin: list all active/revoked MCP tokens', responses: { 200: { description: 'MCP tokens' } } },
+      },
+      '/admin/mcp-audit': {
+        get: { summary: 'Admin: inspect filterable MCP AI audit logs', responses: { 200: { description: 'Audit logs' } } },
       },
     },
   };

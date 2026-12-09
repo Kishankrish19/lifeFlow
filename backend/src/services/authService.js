@@ -107,8 +107,9 @@ export async function registerUser({
   if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
     throw new AppError(400, 'A valid email address is required', 'VALIDATION_ERROR');
   }
-  if (!password || String(password).length < 8) {
-    throw new AppError(400, 'Password must be at least 8 characters', 'VALIDATION_ERROR');
+  const minLen = Math.max(6, Number(getRawSetting('min_password_length') || 8));
+  if (!password || String(password).length < minLen) {
+    throw new AppError(400, `Password must be at least ${minLen} characters`, 'VALIDATION_ERROR');
   }
 
   const db = getDb();

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
+import { useToast } from '../context/ToastContext.jsx';
 import { Modal } from '../components/Modal.jsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.jsx';
 
@@ -11,12 +12,23 @@ function toLocalDateStr(dt) {
   return `${y}-${m}-${d}`;
 }
 
+function toLocalInputValue(iso) {
+  const dt = new Date(iso);
+  const offset = dt.getTimezoneOffset();
+  const local = new Date(dt.getTime() - offset * 60000);
+  return local.toISOString().slice(0, 16);
+}
+
+const WEEK_HEADERS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
 export function CalendarPage() {
+  const toast = useToast();
   const [view, setView] = useState('month');
   const [cursor, setCursor] = useState(new Date());
   const [events, setEvents] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingEvent, setEditingEvent] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [form, setForm] = useState({
     title: '',
@@ -43,6 +55,7 @@ export function CalendarPage() {
   }, []);
 
   function openNewEvent(dateStr = toLocalDateStr(cursor)) {
+    setEditingEvent(null);
     setForm({
       title: '',
       description: '',
@@ -54,21 +67,38 @@ export function CalendarPage() {
     setModalOpen(true);
   }
 
+  function openEditEvent(ev) {
+    setEditingEvent(ev);
+    setForm({
+      title: ev.title,
+      description: ev.description || '',
+      startTime: toLocalInputValue(ev.startTime),
+      endTime: toLocalInputValue(ev.endTime),
+      taskId: ev.taskId || '',
+      reminderMinutesBefore: ev.reminderMinutesBefore ?? 15,
+    });
+    setModalOpen(true);
+  }
+
   async function handleSaveEvent(e) {
     e.preventDefault();
     setError('');
     try {
-      await apiRequest('/events', {
-        method: 'POST',
-        body: {
-          title: form.title,
-          description: form.description,
-          startTime: new Date(form.startTime).toISOString(),
-          endTime: new Date(form.endTime).toISOString(),
-          taskId: form.taskId ? Number(form.taskId) : null,
-          reminderMinutesBefore: Number(form.reminderMinutesBefore),
-        },
-      });
+      const payload = {
+        title: form.title,
+        description: form.description,
+        startTime: new Date(form.startTime).toISOString(),
+        endTime: new Date(form.endTime).toISOString(),
+        taskId: form.taskId ? Number(form.taskId) : null,
+        reminderMinutesBefore: Number(form.reminderMinutesBefore),
+      };
+      if (editingEvent) {
+        await apiRequest(`/events/${editingEvent.eventId}`, { method: 'PUT', body: payload });
+        toast.success('Event updated');
+      } else {
+        await apiRequest('/events', { method: 'POST', body: payload });
+        toast.success('Event scheduled');
+      }
       setModalOpen(false);
       loadCalendar();
     } catch (err) {
@@ -79,7 +109,9 @@ export function CalendarPage() {
   async function confirmDelete() {
     if (!deleteTarget) return;
     await apiRequest(`/events/${deleteTarget.eventId}`, { method: 'DELETE' });
+    toast.info('Event deleted');
     setDeleteTarget(null);
+    setModalOpen(false);
     loadCalendar();
   }
 
@@ -91,13 +123,11 @@ export function CalendarPage() {
     setCursor(next);
   }
 
-  // Build visible dates
   const dates = [];
   if (view === 'month') {
     const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
-    const startOffset = first.getDay();
     const gridStart = new Date(first);
-    gridStart.setDate(first.getDate() - startOffset);
+    gridStart.setDate(first.getDate() - first.getDay());
     for (let i = 0; i < 35; i += 1) {
       const d = new Date(gridStart);
       d.setDate(gridStart.getDate() + i);
@@ -147,6 +177,16 @@ export function CalendarPage() {
 
       {error && <div className="alert alert-error">{error}</div>}
 
+      {view !== 'day' && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 10 }}>
+          {WEEK_HEADERS.map((h) => (
+            <div key={h} className="muted" style={{ fontSize: '0.78rem', fontWeight: 700, paddingLeft: 6 }}>
+              {h}
+            </div>
+          ))}
+        </div>
+      )}
+
       <div
         style={{
           display: 'grid',
@@ -165,43 +205,47 @@ export function CalendarPage() {
               key={dStr}
               className="card"
               style={{
-                minHeight: view === 'day' ? 240 : 120,
+                minHeight: view === 'day' ? 240 : 124,
                 padding: 10,
                 borderColor: isToday ? 'var(--accent)' : undefined,
               }}
             >
               <div className="row-between" style={{ marginBottom: 6 }}>
                 <span style={{ fontWeight: isToday ? 700 : 500, fontSize: '0.84rem' }}>
-                  {view === 'month' ? d.getDate() : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
+                  {view === 'month'
+                    ? d.getDate()
+                    : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
                 </span>
-                <button className="btn btn-sm" style={{ padding: '2px 6px' }} onClick={() => openNewEvent(dStr)}>
+                <button className="btn btn-sm" style={{ padding: '2px 7px' }} onClick={() => openNewEvent(dStr)}>
                   +
                 </button>
               </div>
               <div className="grid" style={{ gap: 4 }}>
                 {dayEvents.map((ev) => (
-                  <div
+                  <button
                     key={ev.eventId}
-                    className="card-subtle row-between"
-                    style={{ padding: '4px 6px', fontSize: '0.76rem', borderLeft: '3px solid var(--accent)' }}
+                    type="button"
+                    onClick={() => openEditEvent(ev)}
+                    className="card-subtle"
+                    style={{
+                      padding: '5px 7px',
+                      fontSize: '0.76rem',
+                      borderLeft: '3px solid var(--accent)',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
                   >
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {new Date(ev.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} {ev.title}
-                    </span>
-                    <button
-                      onClick={() => setDeleteTarget(ev)}
-                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--danger)' }}
-                      aria-label="Delete event"
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
+                    {new Date(ev.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} {ev.title}
+                  </button>
                 ))}
                 {dayTasks.map((t) => (
                   <div
                     key={`t-${t.taskId}`}
                     className="card-subtle"
-                    style={{ padding: '4px 6px', fontSize: '0.76rem', borderLeft: '3px solid var(--success)' }}
+                    style={{ padding: '4px 6px', fontSize: '0.75rem', borderLeft: '3px solid var(--success)' }}
                   >
                     Task: {t.title}
                   </div>
@@ -212,7 +256,11 @@ export function CalendarPage() {
         })}
       </div>
 
-      <Modal open={modalOpen} title="Schedule Event" onClose={() => setModalOpen(false)}>
+      <Modal
+        open={modalOpen}
+        title={editingEvent ? 'Edit Event' : 'Schedule Event'}
+        onClose={() => setModalOpen(false)}
+      >
         <form className="grid" onSubmit={handleSaveEvent}>
           <div className="field">
             <label>Event Title</label>
@@ -279,9 +327,22 @@ export function CalendarPage() {
               />
             </div>
           </div>
-          <div className="row" style={{ justifyContent: 'flex-end' }}>
-            <button type="button" className="btn" onClick={() => setModalOpen(false)}>Cancel</button>
-            <button type="submit" className="btn btn-primary">Create Event</button>
+          <div className="row-between">
+            {editingEvent ? (
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                onClick={() => setDeleteTarget(editingEvent)}
+              >
+                <Trash2 size={14} /> Delete
+              </button>
+            ) : <span />}
+            <div className="row">
+              <button type="button" className="btn" onClick={() => setModalOpen(false)}>Cancel</button>
+              <button type="submit" className="btn btn-primary">
+                {editingEvent ? 'Save Changes' : 'Create Event'}
+              </button>
+            </div>
           </div>
         </form>
       </Modal>

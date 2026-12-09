@@ -3,6 +3,17 @@ import { env } from '../config/env.js';
 import { decrypt, encrypt } from './cryptoService.js';
 import { nowIso } from '../utils/dates.js';
 
+export const MCP_RESOURCE_MODULES = [
+  'tasks',
+  'events',
+  'habits',
+  'goals',
+  'notes',
+  'journal',
+  'categories',
+  'notifications',
+];
+
 const SETTING_DEFINITIONS = {
   smtp_host: { defaultValue: env.smtp.host || 'smtp.gmail.com', isSecret: false, type: 'string' },
   smtp_port: { defaultValue: String(env.smtp.port || 587), isSecret: false, type: 'number' },
@@ -15,20 +26,36 @@ const SETTING_DEFINITIONS = {
   jwt_access_ttl: { defaultValue: env.jwtAccessTtl || '15m', isSecret: false, type: 'string' },
   jwt_refresh_ttl: { defaultValue: env.jwtRefreshTtl || '7d', isSecret: false, type: 'string' },
   password_reset_ttl_minutes: { defaultValue: '30', isSecret: false, type: 'number' },
+  min_password_length: { defaultValue: '8', isSecret: false, type: 'number' },
 
   mcp_enabled: { defaultValue: 'true', isSecret: false, type: 'boolean' },
   mcp_allow_writes: { defaultValue: 'false', isSecret: false, type: 'boolean' },
+  mcp_allow_bulk: { defaultValue: 'false', isSecret: false, type: 'boolean' },
   mcp_allow_deletes: { defaultValue: 'false', isSecret: false, type: 'boolean' },
-  mcp_writable_modules: {
-    defaultValue: JSON.stringify(['tasks', 'events', 'habits', 'goals', 'notes', 'journal']),
+  mcp_rate_limit_per_min: { defaultValue: '60', isSecret: false, type: 'number' },
+  mcp_readable_modules: {
+    defaultValue: JSON.stringify(MCP_RESOURCE_MODULES),
     isSecret: false,
     type: 'json',
   },
+  mcp_writable_modules: {
+    defaultValue: JSON.stringify(MCP_RESOURCE_MODULES),
+    isSecret: false,
+    type: 'json',
+  },
+
+  ai_planner_enabled: { defaultValue: 'true', isSecret: false, type: 'boolean' },
+  ai_provider: { defaultValue: 'builtin', isSecret: false, type: 'string' },
+  ai_base_url: { defaultValue: '', isSecret: false, type: 'string' },
+  ai_model: { defaultValue: 'gpt-4o-mini', isSecret: false, type: 'string' },
+  ai_api_key: { defaultValue: '', isSecret: true, type: 'string' },
 
   gamification_enabled: { defaultValue: 'true', isSecret: false, type: 'boolean' },
   default_theme: { defaultValue: 'dark', isSecret: false, type: 'string' },
   default_focus_minutes: { defaultValue: '25', isSecret: false, type: 'number' },
   default_break_minutes: { defaultValue: '5', isSecret: false, type: 'number' },
+  system_banner: { defaultValue: '', isSecret: false, type: 'string' },
+  maintenance_mode: { defaultValue: 'false', isSecret: false, type: 'boolean' },
   cors_origins: {
     defaultValue: JSON.stringify(env.corsOrigins),
     isSecret: false,
@@ -106,7 +133,6 @@ export function updateSettings(updates, adminUserId = null) {
   for (const [key, value] of Object.entries(updates)) {
     const def = SETTING_DEFINITIONS[key];
     if (!def) continue;
-    // Do not overwrite secret password with empty string unless explicitly clearing via clear_smtp_pass
     if (def.isSecret && (value === undefined || value === null || value === '')) {
       continue;
     }
@@ -116,6 +142,9 @@ export function updateSettings(updates, adminUserId = null) {
 
   if (updates.clear_smtp_pass === true) {
     stmt.run('smtp_pass', encrypt(''), 1, adminUserId, now);
+  }
+  if (updates.clear_ai_api_key === true) {
+    stmt.run('ai_api_key', encrypt(''), 1, adminUserId, now);
   }
 
   return getAllSettings({ includeSecrets: false });
@@ -130,5 +159,16 @@ export function getSmtpConfig() {
     user: all.smtp_user,
     pass: all.smtp_pass,
     fromName: all.smtp_from_name || 'LifeFlow',
+  };
+}
+
+export function getAiConfig() {
+  const all = getAllSettings({ includeSecrets: true });
+  return {
+    enabled: Boolean(all.ai_planner_enabled),
+    provider: all.ai_provider || 'builtin',
+    baseUrl: all.ai_base_url || '',
+    model: all.ai_model || 'gpt-4o-mini',
+    apiKey: all.ai_api_key || '',
   };
 }

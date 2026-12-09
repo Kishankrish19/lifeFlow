@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Edit2, Plus, Repeat, Search, Trash2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Check, Edit2, Kanban, List, Play, Plus, Repeat, Search, Trash2 } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
+import { useToast } from '../context/ToastContext.jsx';
 import { Modal } from '../components/Modal.jsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.jsx';
 
@@ -18,7 +20,12 @@ const EMPTY_FORM = {
   subtasksText: '',
 };
 
+const COLUMNS = ['Pending', 'In Progress', 'Completed'];
+
 export function TasksPage() {
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [viewMode, setViewMode] = useState('list');
   const [tasks, setTasks] = useState([]);
   const [categories, setCategories] = useState([]);
   const [goals, setGoals] = useState([]);
@@ -99,12 +106,14 @@ export function TasksPage() {
     try {
       if (editingTask) {
         await apiRequest(`/tasks/${editingTask.taskId}`, { method: 'PUT', body: payload });
+        toast.success('Task updated');
       } else {
         const subtasks = form.subtasksText
           .split('\n')
           .map((s) => s.trim())
           .filter(Boolean);
         await apiRequest('/tasks', { method: 'POST', body: { ...payload, subtasks } });
+        toast.success('Task created');
       }
       setModalOpen(false);
       loadData();
@@ -115,6 +124,13 @@ export function TasksPage() {
 
   async function handleToggle(taskId) {
     await apiRequest(`/tasks/${taskId}/toggle`, { method: 'PATCH' });
+    toast.success('Task status updated');
+    loadData();
+  }
+
+  async function handleMoveStatus(taskId, nextStatus) {
+    await apiRequest(`/tasks/${taskId}`, { method: 'PUT', body: { status: nextStatus } });
+    toast.info(`Moved to ${nextStatus}`);
     loadData();
   }
 
@@ -134,6 +150,7 @@ export function TasksPage() {
   async function confirmDelete() {
     if (!deleteTarget) return;
     await apiRequest(`/tasks/${deleteTarget.taskId}`, { method: 'DELETE' });
+    toast.info('Task deleted');
     setDeleteTarget(null);
     loadData();
   }
@@ -144,23 +161,40 @@ export function TasksPage() {
         <div>
           <h1 style={{ margin: 0, fontSize: '1.5rem' }}>My Tasks</h1>
           <div className="muted" style={{ fontSize: '0.9rem' }}>
-            Organize priorities, checklists, recurring tasks, and goal links
+            Switch between detailed List View and Kanban Board View
           </div>
         </div>
-        <button className="btn btn-primary" onClick={openCreate}>
-          <Plus size={16} /> Add Task
-        </button>
+        <div className="row">
+          <div className="tabs" style={{ padding: 3 }}>
+            <button
+              className={`tab-btn ${viewMode === 'list' ? 'active' : ''}`}
+              style={{ padding: '6px 10px' }}
+              onClick={() => setViewMode('list')}
+            >
+              <List size={15} /> List
+            </button>
+            <button
+              className={`tab-btn ${viewMode === 'board' ? 'active' : ''}`}
+              style={{ padding: '6px 10px' }}
+              onClick={() => setViewMode('board')}
+            >
+              <Kanban size={15} /> Board
+            </button>
+          </div>
+          <button className="btn btn-primary" onClick={openCreate}>
+            <Plus size={16} /> Add Task
+          </button>
+        </div>
       </div>
 
       {error && <div className="alert alert-error">{error}</div>}
 
-      {/* Filters */}
       <div className="card row" style={{ flexWrap: 'wrap' }}>
         <div className="row" style={{ flex: '1 1 220px' }}>
           <Search size={16} className="muted" />
           <input
             className="input"
-            placeholder="Search tasks..."
+            placeholder="Search encrypted tasks..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && loadData()}
@@ -191,115 +225,171 @@ export function TasksPage() {
         </select>
       </div>
 
-      {/* Task List */}
       {tasks.length === 0 ? (
         <div className="card muted" style={{ textAlign: 'center', padding: 36 }}>
           No tasks match your current filters. Click "Add Task" to create one.
         </div>
+      ) : viewMode === 'board' ? (
+        <div className="kanban-board">
+          {COLUMNS.map((colStatus) => {
+            const colTasks = tasks.filter((t) => t.status === colStatus);
+            return (
+              <div key={colStatus} className="kanban-col">
+                <div className="row-between">
+                  <strong>{colStatus}</strong>
+                  <span className="badge">{colTasks.length}</span>
+                </div>
+                {colTasks.map((t) => (
+                  <div key={t.taskId} className="card-subtle grid" style={{ gap: 8 }}>
+                    <div className="row-between">
+                      <span className={`badge badge-${t.priority.toLowerCase()}`}>{t.priority}</span>
+                      <div className="row" style={{ gap: 4 }}>
+                        <button className="btn btn-sm" onClick={() => openEdit(t)} aria-label="Edit">
+                          <Edit2 size={12} />
+                        </button>
+                        <button className="btn btn-sm btn-danger" onClick={() => setDeleteTarget(t)} aria-label="Delete">
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </div>
+                    <div style={{ fontWeight: 600 }}>{t.title}</div>
+                    {t.dueDate && (
+                      <div className="muted" style={{ fontSize: '0.78rem' }}>Due {t.dueDate}</div>
+                    )}
+                    <div className="row" style={{ flexWrap: 'wrap', gap: 5 }}>
+                      {COLUMNS.filter((c) => c !== colStatus).map((target) => (
+                        <button
+                          key={target}
+                          className="btn btn-sm"
+                          style={{ fontSize: '0.74rem', padding: '4px 8px' }}
+                          onClick={() => handleMoveStatus(t.taskId, target)}
+                        >
+                          → {target}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+        </div>
       ) : (
         <div className="grid" style={{ gap: 12 }}>
-          {tasks.map((t) => (
-            <div key={t.taskId} className="card">
-              <div className="row-between" style={{ alignItems: 'flex-start' }}>
-                <div className="row" style={{ alignItems: 'flex-start', flex: 1 }}>
-                  <button
-                    className={`btn btn-sm ${t.status === 'Completed' ? 'btn-primary' : ''}`}
-                    onClick={() => handleToggle(t.taskId)}
-                    title="Toggle completion"
-                  >
-                    <Check size={15} />
-                  </button>
-                  <div style={{ flex: 1 }}>
-                    <div
-                      style={{
-                        fontWeight: 600,
-                        fontSize: '1rem',
-                        textDecoration: t.status === 'Completed' ? 'line-through' : 'none',
-                        opacity: t.status === 'Completed' ? 0.65 : 1,
-                      }}
+          {tasks.map((t) => {
+            const subDone = (t.subtasks || []).filter((s) => s.isCompleted).length;
+            const subTotal = (t.subtasks || []).length;
+            return (
+              <div key={t.taskId} className="card">
+                <div className="row-between" style={{ alignItems: 'flex-start' }}>
+                  <div className="row" style={{ alignItems: 'flex-start', flex: 1 }}>
+                    <button
+                      className={`btn btn-sm ${t.status === 'Completed' ? 'btn-primary' : ''}`}
+                      onClick={() => handleToggle(t.taskId)}
+                      title="Toggle completion"
                     >
-                      {t.title}
-                    </div>
-                    {t.description && (
-                      <div className="muted" style={{ fontSize: '0.88rem', marginTop: 3 }}>
-                        {t.description}
+                      <Check size={15} />
+                    </button>
+                    <div style={{ flex: 1 }}>
+                      <div
+                        style={{
+                          fontWeight: 600,
+                          fontSize: '1rem',
+                          textDecoration: t.status === 'Completed' ? 'line-through' : 'none',
+                          opacity: t.status === 'Completed' ? 0.65 : 1,
+                        }}
+                      >
+                        {t.title}
                       </div>
-                    )}
-                    <div className="row" style={{ flexWrap: 'wrap', marginTop: 8, gap: 6 }}>
-                      <span className={`badge badge-${t.priority.toLowerCase()}`}>{t.priority}</span>
-                      <span className="badge">{t.status}</span>
-                      {t.categoryName && (
-                        <span className="badge" style={{ borderLeft: `3px solid ${t.categoryColor || '#6366f1'}` }}>
-                          {t.categoryName}
-                        </span>
+                      {t.description && (
+                        <div className="muted" style={{ fontSize: '0.88rem', marginTop: 3 }}>
+                          {t.description}
+                        </div>
                       )}
-                      {t.goalName && <span className="badge">Goal: {t.goalName}</span>}
-                      {t.dueDate && (
-                        <span className="muted" style={{ fontSize: '0.8rem' }}>
-                          Due {t.dueDate}{t.dueTime ? ` ${t.dueTime}` : ''}
-                        </span>
-                      )}
-                      {t.recurrenceRule?.type && t.recurrenceRule.type !== 'none' && (
-                        <span className="badge">
-                          <Repeat size={12} /> {t.recurrenceRule.type}
-                        </span>
-                      )}
+                      <div className="row" style={{ flexWrap: 'wrap', marginTop: 8, gap: 6 }}>
+                        <span className={`badge badge-${t.priority.toLowerCase()}`}>{t.priority}</span>
+                        <span className="badge">{t.status}</span>
+                        {t.categoryName && (
+                          <span className="badge" style={{ borderLeft: `3px solid ${t.categoryColor || '#6366f1'}` }}>
+                            {t.categoryName}
+                          </span>
+                        )}
+                        {t.goalName && <span className="badge">Goal: {t.goalName}</span>}
+                        {subTotal > 0 && (
+                          <span className="badge">{subDone}/{subTotal} subtasks</span>
+                        )}
+                        {t.dueDate && (
+                          <span className="muted" style={{ fontSize: '0.8rem' }}>
+                            Due {t.dueDate}{t.dueTime ? ` ${t.dueTime}` : ''}
+                          </span>
+                        )}
+                        {t.recurrenceRule?.type && t.recurrenceRule.type !== 'none' && (
+                          <span className="badge">
+                            <Repeat size={12} /> {t.recurrenceRule.type}
+                          </span>
+                        )}
+                      </div>
                     </div>
+                  </div>
+
+                  <div className="row">
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => navigate(`/focus?taskId=${t.taskId}`)}
+                      title="Focus on this task"
+                    >
+                      <Play size={14} />
+                    </button>
+                    <button className="btn btn-sm" onClick={() => openEdit(t)} aria-label="Edit task">
+                      <Edit2 size={14} />
+                    </button>
+                    <button
+                      className="btn btn-sm btn-danger"
+                      onClick={() => setDeleteTarget(t)}
+                      aria-label="Delete task"
+                    >
+                      <Trash2 size={14} />
+                    </button>
                   </div>
                 </div>
 
-                <div className="row">
-                  <button className="btn btn-sm" onClick={() => openEdit(t)} aria-label="Edit task">
-                    <Edit2 size={14} />
-                  </button>
-                  <button
-                    className="btn btn-sm btn-danger"
-                    onClick={() => setDeleteTarget(t)}
-                    aria-label="Delete task"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              </div>
-
-              {/* Subtasks */}
-              <div style={{ marginTop: 12, paddingLeft: 40 }}>
-                {t.subtasks?.map((s) => (
-                  <label
-                    key={s.subtaskId}
-                    className="row"
-                    style={{ fontSize: '0.86rem', marginBottom: 4, cursor: 'pointer' }}
-                  >
+                <div style={{ marginTop: 12, paddingLeft: 40 }}>
+                  {t.subtasks?.map((s) => (
+                    <label
+                      key={s.subtaskId}
+                      className="row"
+                      style={{ fontSize: '0.86rem', marginBottom: 4, cursor: 'pointer' }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={s.isCompleted}
+                        onChange={() => handleToggleSubtask(s.subtaskId)}
+                      />
+                      <span style={{ textDecoration: s.isCompleted ? 'line-through' : 'none' }}>
+                        {s.title}
+                      </span>
+                    </label>
+                  ))}
+                  <div className="row" style={{ marginTop: 6, maxWidth: 340 }}>
                     <input
-                      type="checkbox"
-                      checked={s.isCompleted}
-                      onChange={() => handleToggleSubtask(s.subtaskId)}
+                      className="input"
+                      style={{ padding: '5px 10px', fontSize: '0.82rem' }}
+                      placeholder="Add subtask..."
+                      value={newSubtask[t.taskId] || ''}
+                      onChange={(e) => setNewSubtask((prev) => ({ ...prev, [t.taskId]: e.target.value }))}
+                      onKeyDown={(e) => e.key === 'Enter' && handleAddSubtask(t.taskId)}
                     />
-                    <span style={{ textDecoration: s.isCompleted ? 'line-through' : 'none' }}>
-                      {s.title}
-                    </span>
-                  </label>
-                ))}
-                <div className="row" style={{ marginTop: 6, maxWidth: 340 }}>
-                  <input
-                    className="input"
-                    style={{ padding: '5px 10px', fontSize: '0.82rem' }}
-                    placeholder="Add subtask..."
-                    value={newSubtask[t.taskId] || ''}
-                    onChange={(e) => setNewSubtask((prev) => ({ ...prev, [t.taskId]: e.target.value }))}
-                    onKeyDown={(e) => e.key === 'Enter' && handleAddSubtask(t.taskId)}
-                  />
-                  <button className="btn btn-sm" onClick={() => handleAddSubtask(t.taskId)}>
-                    Add
-                  </button>
+                    <button className="btn btn-sm" onClick={() => handleAddSubtask(t.taskId)}>
+                      Add
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
-      {/* Create/Edit Modal */}
       <Modal
         open={modalOpen}
         title={editingTask ? 'Edit Task' : 'Create Task'}

@@ -40,6 +40,11 @@ router.get('/public-config', (_req, res) => {
       defaultBreakMinutes: Number(getRawSetting('default_break_minutes') || 5),
       mcpEnabled: Boolean(getRawSetting('mcp_enabled')),
       mcpAllowWrites: Boolean(getRawSetting('mcp_allow_writes')),
+      mcpAllowBulk: Boolean(getRawSetting('mcp_allow_bulk')),
+      mcpAllowDeletes: Boolean(getRawSetting('mcp_allow_deletes')),
+      aiPlannerEnabled: Boolean(getRawSetting('ai_planner_enabled')),
+      systemBanner: getRawSetting('system_banner') || '',
+      maintenanceMode: Boolean(getRawSetting('maintenance_mode')),
     },
   });
 });

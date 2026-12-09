@@ -4,11 +4,15 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  Bot,
   Calendar,
   CheckSquare,
+  Command,
   Flame,
   LayoutDashboard,
+  Lock,
   LogOut,
+  Megaphone,
   Menu,
   Moon,
   Plus,
@@ -22,30 +26,55 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
+import { useToast } from '../context/ToastContext.jsx';
 import { apiRequest } from '../api/client.js';
 import { Modal } from './Modal.jsx';
+import { CommandPalette } from './CommandPalette.jsx';
 
-const NAV_ITEMS = [
-  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/tasks', label: 'My Tasks', icon: CheckSquare },
-  { to: '/calendar', label: 'Calendar', icon: Calendar },
-  { to: '/habits', label: 'Habits', icon: Flame },
-  { to: '/goals', label: 'Goals', icon: Target },
-  { to: '/notes', label: 'Notes', icon: StickyNote },
-  { to: '/journal', label: 'Journal', icon: BookOpen },
-  { to: '/focus', label: 'Focus Timer', icon: Timer },
-  { to: '/analytics', label: 'Analytics', icon: BarChart3 },
-  { to: '/notifications', label: 'Notifications', icon: Bell },
-  { to: '/settings', label: 'Settings', icon: Settings },
+const NAV_GROUPS = [
+  {
+    label: 'Overview',
+    items: [
+      { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      { to: '/analytics', label: 'Analytics', icon: BarChart3 },
+    ],
+  },
+  {
+    label: 'Productivity',
+    items: [
+      { to: '/tasks', label: 'My Tasks', icon: CheckSquare },
+      { to: '/calendar', label: 'Calendar', icon: Calendar },
+      { to: '/habits', label: 'Habits', icon: Flame },
+      { to: '/goals', label: 'Goals', icon: Target },
+      { to: '/focus', label: 'Focus Timer', icon: Timer },
+    ],
+  },
+  {
+    label: 'Reflection & AI',
+    items: [
+      { to: '/notes', label: 'Notes', icon: StickyNote },
+      { to: '/journal', label: 'Journal', icon: BookOpen },
+      { to: '/ai', label: 'AI Planner', icon: Bot },
+    ],
+  },
+  {
+    label: 'Workspace',
+    items: [
+      { to: '/notifications', label: 'Notifications', icon: Bell },
+      { to: '/settings', label: 'Settings', icon: Settings },
+    ],
+  },
 ];
 
 export function Layout() {
-  const { user, logout } = useAuth();
+  const { user, publicConfig, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const toast = useToast();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
   const [quickTitle, setQuickTitle] = useState('');
   const [quickPriority, setQuickPriority] = useState('Medium');
   const [quickDueDate, setQuickDueDate] = useState('');
@@ -63,6 +92,19 @@ export function Layout() {
     refreshNotificationsBadge();
   }, []);
 
+  useEffect(() => {
+    function onKeyDown(e) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+      } else if (e.key === 'Escape') {
+        setCmdOpen(false);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   async function handleQuickAdd(e) {
     e.preventDefault();
     if (!quickTitle.trim()) return;
@@ -74,11 +116,19 @@ export function Layout() {
         dueDate: quickDueDate || null,
       },
     });
+    toast.success(`Added task "${quickTitle.trim()}"`);
     setQuickTitle('');
     setQuickDueDate('');
     setQuickOpen(false);
     navigate('/tasks');
   }
+
+  const initials = (user?.name || 'U')
+    .split(' ')
+    .map((p) => p[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
 
   return (
     <div className="app-shell">
@@ -86,7 +136,12 @@ export function Layout() {
         <div className="row-between" style={{ paddingRight: 4 }}>
           <div className="brand">
             <div className="brand-badge">LF</div>
-            <span>LifeFlow</span>
+            <div>
+              <div>LifeFlow</div>
+              <div className="muted" style={{ fontSize: '0.68rem', fontWeight: 500 }}>
+                Encrypted Organizer
+              </div>
+            </div>
           </div>
           <button
             className="btn btn-sm mobile-menu-btn"
@@ -98,37 +153,69 @@ export function Layout() {
         </div>
 
         <nav className="nav-list">
-          {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
-            <NavLink
-              key={to}
-              to={to}
-              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-              onClick={() => setSidebarOpen(false)}
-            >
-              <Icon size={18} />
-              <span style={{ flex: 1 }}>{label}</span>
-              {to === '/notifications' && unreadCount > 0 && (
-                <span className="badge">{unreadCount}</span>
-              )}
-            </NavLink>
+          {NAV_GROUPS.map((group) => (
+            <div key={group.label}>
+              <div className="nav-section-label">{group.label}</div>
+              {group.items
+                .filter((item) => item.to !== '/ai' || publicConfig.aiPlannerEnabled !== false)
+                .map(({ to, label, icon: Icon }) => (
+                  <NavLink
+                    key={to}
+                    to={to}
+                    className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                    onClick={() => setSidebarOpen(false)}
+                  >
+                    <Icon size={17} />
+                    <span style={{ flex: 1 }}>{label}</span>
+                    {to === '/notifications' && unreadCount > 0 && (
+                      <span className="badge">{unreadCount}</span>
+                    )}
+                  </NavLink>
+                ))}
+            </div>
           ))}
 
           {user?.role === 'admin' && (
-            <NavLink
-              to="/admin"
-              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-              onClick={() => setSidebarOpen(false)}
-            >
-              <ShieldCheck size={18} />
-              <span>Admin Config</span>
-            </NavLink>
+            <div>
+              <div className="nav-section-label">Administration</div>
+              <NavLink
+                to="/admin"
+                className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                onClick={() => setSidebarOpen(false)}
+              >
+                <ShieldCheck size={17} />
+                <span>Admin Control</span>
+              </NavLink>
+            </div>
           )}
         </nav>
 
-        <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, marginTop: 12 }}>
-          <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>{user?.name}</div>
-          <div className="muted" style={{ fontSize: '0.76rem', marginBottom: 10 }}>
-            {user?.email} • {user?.role}
+        <div className="card-subtle" style={{ marginTop: 10, padding: 11 }}>
+          <div className="row" style={{ marginBottom: 8 }}>
+            <div
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: '50%',
+                background: 'linear-gradient(135deg, var(--accent), var(--accent-2))',
+                color: '#fff',
+                display: 'grid',
+                placeItems: 'center',
+                fontWeight: 700,
+                fontSize: '0.82rem',
+                flexShrink: 0,
+              }}
+            >
+              {initials}
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: '0.86rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {user?.name}
+              </div>
+              <div className="muted" style={{ fontSize: '0.74rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {user?.role === 'admin' ? 'Administrator' : 'Personal Workspace'}
+              </div>
+            </div>
           </div>
           <button
             className="btn btn-sm"
@@ -138,13 +225,20 @@ export function Layout() {
               navigate('/login');
             }}
           >
-            <LogOut size={15} />
+            <LogOut size={14} />
             Sign Out
           </button>
         </div>
       </aside>
 
       <div className="main-column">
+        {publicConfig.systemBanner && (
+          <div className="system-banner">
+            <Megaphone size={15} color="var(--accent)" />
+            <span>{publicConfig.systemBanner}</span>
+          </div>
+        )}
+
         <header className="topbar">
           <div className="row">
             <button
@@ -154,8 +248,18 @@ export function Layout() {
             >
               <Menu size={18} />
             </button>
-            <span className="muted" style={{ fontSize: '0.88rem' }}>
-              Encrypted Personal Workspace
+            <button
+              className="btn btn-sm"
+              onClick={() => setCmdOpen(true)}
+              style={{ color: 'var(--text-secondary)', minWidth: 190, justifyContent: 'space-between' }}
+            >
+              <span className="row" style={{ gap: 6 }}>
+                <Command size={14} /> Search or jump...
+              </span>
+              <span className="badge" style={{ fontSize: '0.68rem' }}>Ctrl K</span>
+            </button>
+            <span className="badge badge-success" title="All personal fields encrypted with AES-256-GCM">
+              <Lock size={11} /> AES-256-GCM
             </span>
           </div>
 
@@ -191,7 +295,7 @@ export function Layout() {
               className="input"
               value={quickTitle}
               onChange={(e) => setQuickTitle(e.target.value)}
-              placeholder="e.g. Review sprint deliverables"
+              placeholder="e.g. Complete 5G NR training module"
               required
               autoFocus
             />
@@ -229,6 +333,12 @@ export function Layout() {
           </div>
         </form>
       </Modal>
+
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        onQuickTask={() => setQuickOpen(true)}
+      />
     </div>
   );
 }

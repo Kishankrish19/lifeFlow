@@ -1,19 +1,23 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { checkMcpPermission, logMcpAudit } from '../services/mcpTokenService.js';
-import { getRawSetting } from '../services/settingsService.js';
 import { getDashboardSummary, getProductivityAnalytics } from '../services/analyticsService.js';
 import {
+  addSubtask,
   createTask,
   deleteTask,
+  getRecommendedNextTasks,
   listTasks,
   toggleTaskCompletion,
+  updateSubtask,
   updateTask,
 } from '../services/taskService.js';
-import { createEvent, listEvents, updateEvent } from '../services/eventService.js';
-import { createHabit, listHabits, toggleHabitLog } from '../services/habitService.js';
+import { createEvent, deleteEvent, listEvents, updateEvent } from '../services/eventService.js';
+import { createHabit, deleteHabit, listHabits, toggleHabitLog, updateHabit } from '../services/habitService.js';
 import {
+  addMilestone,
   createGoal,
+  deleteGoal,
   listGoals,
   updateGoal,
   updateMilestone,
@@ -25,15 +29,37 @@ import {
   upsertJournalEntry,
 } from '../services/journalService.js';
 import { listFocusSessions, recordFocusSession } from '../services/focusService.js';
+import {
+  createCategory,
+  deleteCategory,
+  listCategories,
+  updateCategory,
+} from '../services/categoryService.js';
+import { listNotifications, markNotificationRead } from '../services/notificationService.js';
+import {
+  applyDailySchedule,
+  applyGoalPlan,
+  generateDailySchedule,
+  generateGoalPlan,
+  generateWeeklyReview,
+} from '../services/aiService.js';
 
 export function createLifeFlowMcpServer(authContext) {
   const server = new McpServer({
     name: 'lifeflow-mcp',
-    version: '1.0.0',
+    version: '2.0.0',
   });
 
-  async function executeTool({ toolName, actionType, moduleName, summary, isDelete = false, fn }) {
-    const perm = checkMcpPermission(authContext, { actionType, moduleName });
+  async function executeTool({
+    toolName,
+    actionType,
+    moduleName,
+    summary,
+    isBulk = false,
+    isDelete = false,
+    fn,
+  }) {
+    const perm = checkMcpPermission(authContext, { actionType, moduleName, isBulk, isDelete });
     if (!perm.allowed) {
       logMcpAudit({
         userId: authContext.userId,
@@ -47,23 +73,6 @@ export function createLifeFlowMcpServer(authContext) {
       return {
         isError: true,
         content: [{ type: 'text', text: `Permission denied: ${perm.reason}` }],
-      };
-    }
-
-    if (isDelete && !getRawSetting('mcp_allow_deletes')) {
-      const reason = 'Destructive deletes via MCP are disabled in Admin Settings.';
-      logMcpAudit({
-        userId: authContext.userId,
-        mcpTokenId: authContext.mcpTokenId,
-        toolName,
-        actionType,
-        moduleName,
-        summary: `${summary} (${reason})`,
-        status: 'denied',
-      });
-      return {
-        isError: true,
-        content: [{ type: 'text', text: `Permission denied: ${reason}` }],
       };
     }
 
@@ -98,11 +107,11 @@ export function createLifeFlowMcpServer(authContext) {
     }
   }
 
-  // ---- READ & ANALYZE TOOLS ----
+  // ---- READ & ANALYSIS TOOLS ----
   server.registerTool(
     'get_dashboard_overview',
     {
-      description: 'Fetch the user dashboard summary including today tasks, overdue items, upcoming events, habits, active goals, and recommended next tasks.',
+      description: 'Fetch dashboard summary: today tasks, overdue items, upcoming events, habits, active goals, and smart priority queue.',
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
@@ -120,9 +129,7 @@ export function createLifeFlowMcpServer(authContext) {
     'analyze_productivity',
     {
       description: 'Analyze weekly or monthly productivity metrics, completion rates, category breakdown, habit consistency, goal progress, and focus hours.',
-      inputSchema: {
-        range: z.enum(['week', 'month']).optional().default('week'),
-      },
+      inputSchema: { range: z.enum(['week', 'month']).optional().default('week') },
       annotations: { readOnlyHint: true },
     },
     async ({ range }) =>
@@ -136,12 +143,49 @@ export function createLifeFlowMcpServer(authContext) {
   );
 
   server.registerTool(
+    'ai_generate_weekly_review',
+    {
+      description: 'Synthesize a cross-module weekly productivity review with highlights, overdue bottlenecks, journal themes, and recommendations.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async () =>
+      executeTool({
+        toolName: 'ai_generate_weekly_review',
+        actionType: 'read',
+        moduleName: 'analytics',
+        summary: 'Generated cross-module weekly review',
+        fn: () => generateWeeklyReview(authContext.userId, authContext.timezone),
+      })
+  );
+
+  server.registerTool(
+    'query_categories',
+    {
+      description: 'List user task categories.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async () =>
+      executeTool({
+        toolName: 'query_categories',
+        actionType: 'read',
+        moduleName: 'categories',
+        summary: 'Queried categories',
+        fn: () => listCategories(authContext.userId),
+      })
+  );
+
+  server.registerTool(
     'query_tasks',
     {
-      description: 'List and filter user tasks by status, priority, or search query.',
+      description: 'List and filter tasks by status, priority, categoryId, goalId, dueDate, or search query.',
       inputSchema: {
         status: z.enum(['all', 'Pending', 'In Progress', 'Completed']).optional(),
         priority: z.enum(['all', 'High', 'Medium', 'Low']).optional(),
+        categoryId: z.number().int().optional(),
+        goalId: z.number().int().optional(),
+        dueDate: z.string().optional(),
         search: z.string().optional(),
       },
       annotations: { readOnlyHint: true },
@@ -157,13 +201,27 @@ export function createLifeFlowMcpServer(authContext) {
   );
 
   server.registerTool(
+    'get_recommended_tasks',
+    {
+      description: 'Return smart-prioritized next tasks scored by deadline urgency, priority, duration, and status.',
+      inputSchema: { limit: z.number().int().min(1).max(20).optional() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ limit }) =>
+      executeTool({
+        toolName: 'get_recommended_tasks',
+        actionType: 'read',
+        moduleName: 'tasks',
+        summary: 'Fetched smart prioritized tasks',
+        fn: () => getRecommendedNextTasks(authContext.userId, authContext.timezone, limit || 5),
+      })
+  );
+
+  server.registerTool(
     'query_events',
     {
       description: 'List calendar events optionally filtered by ISO start/end range.',
-      inputSchema: {
-        start: z.string().optional(),
-        end: z.string().optional(),
-      },
+      inputSchema: { start: z.string().optional(), end: z.string().optional() },
       annotations: { readOnlyHint: true },
     },
     async (args) =>
@@ -197,9 +255,7 @@ export function createLifeFlowMcpServer(authContext) {
     'query_goals',
     {
       description: 'List personal goals and their milestones.',
-      inputSchema: {
-        status: z.enum(['all', 'active', 'completed', 'paused']).optional(),
-      },
+      inputSchema: { status: z.enum(['all', 'active', 'completed', 'paused']).optional() },
       annotations: { readOnlyHint: true },
     },
     async (args) =>
@@ -216,10 +272,7 @@ export function createLifeFlowMcpServer(authContext) {
     'query_notes',
     {
       description: 'Search and read user notes.',
-      inputSchema: {
-        search: z.string().optional(),
-        category: z.string().optional(),
-      },
+      inputSchema: { search: z.string().optional(), category: z.string().optional(), tag: z.string().optional() },
       annotations: { readOnlyHint: true },
     },
     async (args) =>
@@ -236,10 +289,7 @@ export function createLifeFlowMcpServer(authContext) {
     'query_journal',
     {
       description: 'Fetch a specific journal entry by date (YYYY-MM-DD) or recent journal entries.',
-      inputSchema: {
-        date: z.string().optional(),
-        search: z.string().optional(),
-      },
+      inputSchema: { date: z.string().optional(), search: z.string().optional() },
       annotations: { readOnlyHint: true },
     },
     async ({ date, search }) =>
@@ -259,9 +309,7 @@ export function createLifeFlowMcpServer(authContext) {
     'query_focus_sessions',
     {
       description: 'List recent completed Pomodoro/focus sessions.',
-      inputSchema: {
-        limit: z.number().int().min(1).max(100).optional(),
-      },
+      inputSchema: { limit: z.number().int().min(1).max(100).optional() },
       annotations: { readOnlyHint: true },
     },
     async ({ limit }) =>
@@ -274,20 +322,87 @@ export function createLifeFlowMcpServer(authContext) {
       })
   );
 
-  // ---- WRITE / ALTER TOOLS (Gated by Admin & Token permissions) ----
+  server.registerTool(
+    'query_notifications',
+    {
+      description: 'Sync and list user reminders/notifications (upcoming events, overdue tasks, habits, goals).',
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async () =>
+      executeTool({
+        toolName: 'query_notifications',
+        actionType: 'read',
+        moduleName: 'notifications',
+        summary: 'Queried notifications',
+        fn: () => listNotifications(authContext.userId, authContext.timezone),
+      })
+  );
+
+  // ---- WRITE / ALTER TOOLS ----
+  server.registerTool(
+    'create_category',
+    {
+      description: 'Create a task category.',
+      inputSchema: { name: z.string().min(1), color: z.string().optional() },
+    },
+    async (args) =>
+      executeTool({
+        toolName: 'create_category',
+        actionType: 'write',
+        moduleName: 'categories',
+        summary: `Create category: ${args.name}`,
+        fn: () => createCategory(authContext.userId, args),
+      })
+  );
+
+  server.registerTool(
+    'update_category',
+    {
+      description: 'Update a task category name or color.',
+      inputSchema: { categoryId: z.number().int(), name: z.string().optional(), color: z.string().optional() },
+    },
+    async ({ categoryId, ...updates }) =>
+      executeTool({
+        toolName: 'update_category',
+        actionType: 'write',
+        moduleName: 'categories',
+        summary: `Update category #${categoryId}`,
+        fn: () => updateCategory(authContext.userId, categoryId, updates),
+      })
+  );
+
+  server.registerTool(
+    'delete_category',
+    {
+      description: 'Delete a category (requires both writes and deletes enabled).',
+      inputSchema: { categoryId: z.number().int() },
+    },
+    async ({ categoryId }) =>
+      executeTool({
+        toolName: 'delete_category',
+        actionType: 'write',
+        moduleName: 'categories',
+        summary: `Delete category #${categoryId}`,
+        isDelete: true,
+        fn: () => deleteCategory(authContext.userId, categoryId),
+      })
+  );
+
   server.registerTool(
     'create_task',
     {
-      description: 'Create a new task for the user (if MCP write access is permitted).',
+      description: 'Create a new task for the user.',
       inputSchema: {
         title: z.string().min(1),
         description: z.string().optional(),
         priority: z.enum(['High', 'Medium', 'Low']).optional(),
-        dueDate: z.string().optional().describe('YYYY-MM-DD'),
-        dueTime: z.string().optional().describe('HH:MM'),
+        dueDate: z.string().optional(),
+        dueTime: z.string().optional(),
         estimatedMinutes: z.number().int().optional(),
         categoryId: z.number().int().optional(),
         goalId: z.number().int().optional(),
+        subtasks: z.array(z.string()).optional(),
       },
     },
     async (args) =>
@@ -303,7 +418,7 @@ export function createLifeFlowMcpServer(authContext) {
   server.registerTool(
     'update_task',
     {
-      description: 'Update an existing task (title, description, priority, status, dueDate, dueTime, goalId).',
+      description: 'Update an existing task.',
       inputSchema: {
         taskId: z.number().int(),
         title: z.string().optional(),
@@ -312,6 +427,7 @@ export function createLifeFlowMcpServer(authContext) {
         status: z.enum(['Pending', 'In Progress', 'Completed']).optional(),
         dueDate: z.string().nullable().optional(),
         dueTime: z.string().nullable().optional(),
+        categoryId: z.number().int().nullable().optional(),
         goalId: z.number().int().nullable().optional(),
       },
     },
@@ -326,12 +442,32 @@ export function createLifeFlowMcpServer(authContext) {
   );
 
   server.registerTool(
+    'bulk_update_tasks',
+    {
+      description: 'Batch-update multiple tasks (requires Admin MCP writes + bulk operations enabled).',
+      inputSchema: {
+        taskIds: z.array(z.number().int()).min(1).max(25),
+        status: z.enum(['Pending', 'In Progress', 'Completed']).optional(),
+        priority: z.enum(['High', 'Medium', 'Low']).optional(),
+        dueDate: z.string().nullable().optional(),
+      },
+    },
+    async ({ taskIds, ...updates }) =>
+      executeTool({
+        toolName: 'bulk_update_tasks',
+        actionType: 'write',
+        moduleName: 'tasks',
+        summary: `Bulk update ${taskIds.length} tasks`,
+        isBulk: true,
+        fn: () => taskIds.map((id) => updateTask(authContext.userId, id, updates, authContext.timezone)),
+      })
+  );
+
+  server.registerTool(
     'toggle_task_completion',
     {
-      description: 'Mark a task as Completed or Pending (also triggers recurring next task if applicable).',
-      inputSchema: {
-        taskId: z.number().int(),
-      },
+      description: 'Mark a task Completed or Pending (triggers recurring next occurrence if applicable).',
+      inputSchema: { taskId: z.number().int() },
     },
     async ({ taskId }) =>
       executeTool({
@@ -344,9 +480,41 @@ export function createLifeFlowMcpServer(authContext) {
   );
 
   server.registerTool(
+    'add_subtask',
+    {
+      description: 'Add a checklist subtask to an existing task.',
+      inputSchema: { taskId: z.number().int(), title: z.string().min(1) },
+    },
+    async ({ taskId, title }) =>
+      executeTool({
+        toolName: 'add_subtask',
+        actionType: 'write',
+        moduleName: 'tasks',
+        summary: `Add subtask to task #${taskId}`,
+        fn: () => addSubtask(authContext.userId, taskId, { title }),
+      })
+  );
+
+  server.registerTool(
+    'toggle_subtask',
+    {
+      description: 'Toggle a subtask checklist item.',
+      inputSchema: { subtaskId: z.number().int() },
+    },
+    async ({ subtaskId }) =>
+      executeTool({
+        toolName: 'toggle_subtask',
+        actionType: 'write',
+        moduleName: 'tasks',
+        summary: `Toggle subtask #${subtaskId}`,
+        fn: () => updateSubtask(authContext.userId, subtaskId, { toggle: true }),
+      })
+  );
+
+  server.registerTool(
     'delete_task',
     {
-      description: 'Delete a task (only if both MCP writes and MCP deletes are enabled in Admin Settings).',
+      description: 'Delete a task (requires Admin writes + deletes enabled).',
       inputSchema: { taskId: z.number().int() },
     },
     async ({ taskId }) =>
@@ -407,6 +575,23 @@ export function createLifeFlowMcpServer(authContext) {
   );
 
   server.registerTool(
+    'delete_event',
+    {
+      description: 'Delete a calendar event (requires Admin writes + deletes enabled).',
+      inputSchema: { eventId: z.number().int() },
+    },
+    async ({ eventId }) =>
+      executeTool({
+        toolName: 'delete_event',
+        actionType: 'write',
+        moduleName: 'events',
+        summary: `Delete event #${eventId}`,
+        isDelete: true,
+        fn: () => deleteEvent(authContext.userId, eventId),
+      })
+  );
+
+  server.registerTool(
     'create_habit',
     {
       description: 'Create a new daily, weekly, or selected-days habit.',
@@ -430,13 +615,33 @@ export function createLifeFlowMcpServer(authContext) {
   );
 
   server.registerTool(
+    'update_habit',
+    {
+      description: 'Update an existing habit.',
+      inputSchema: {
+        habitId: z.number().int(),
+        habitName: z.string().optional(),
+        description: z.string().optional(),
+        frequency: z.enum(['daily', 'weekly', 'selected_days']).optional(),
+        reminderTime: z.string().nullable().optional(),
+        activeStatus: z.boolean().optional(),
+      },
+    },
+    async ({ habitId, ...updates }) =>
+      executeTool({
+        toolName: 'update_habit',
+        actionType: 'write',
+        moduleName: 'habits',
+        summary: `Update habit #${habitId}`,
+        fn: () => updateHabit(authContext.userId, habitId, updates, authContext.timezone),
+      })
+  );
+
+  server.registerTool(
     'log_habit',
     {
       description: 'Log or toggle completion for a habit on today or a given YYYY-MM-DD date.',
-      inputSchema: {
-        habitId: z.number().int(),
-        date: z.string().optional(),
-      },
+      inputSchema: { habitId: z.number().int(), date: z.string().optional() },
     },
     async ({ habitId, date }) =>
       executeTool({
@@ -445,6 +650,23 @@ export function createLifeFlowMcpServer(authContext) {
         moduleName: 'habits',
         summary: `Log habit #${habitId}`,
         fn: () => toggleHabitLog(authContext.userId, habitId, { date, status: 'completed' }, authContext.timezone),
+      })
+  );
+
+  server.registerTool(
+    'delete_habit',
+    {
+      description: 'Delete a habit (requires Admin writes + deletes enabled).',
+      inputSchema: { habitId: z.number().int() },
+    },
+    async ({ habitId }) =>
+      executeTool({
+        toolName: 'delete_habit',
+        actionType: 'write',
+        moduleName: 'habits',
+        summary: `Delete habit #${habitId}`,
+        isDelete: true,
+        fn: () => deleteHabit(authContext.userId, habitId),
       })
   );
 
@@ -493,13 +715,26 @@ export function createLifeFlowMcpServer(authContext) {
   );
 
   server.registerTool(
+    'add_milestone',
+    {
+      description: 'Add a new milestone to an existing goal.',
+      inputSchema: { goalId: z.number().int(), title: z.string().min(1), dueDate: z.string().optional() },
+    },
+    async ({ goalId, title, dueDate }) =>
+      executeTool({
+        toolName: 'add_milestone',
+        actionType: 'write',
+        moduleName: 'goals',
+        summary: `Add milestone to goal #${goalId}`,
+        fn: () => addMilestone(authContext.userId, goalId, { title, dueDate }),
+      })
+  );
+
+  server.registerTool(
     'toggle_milestone',
     {
       description: 'Toggle or set a goal milestone status (automatically recalculates parent goal progress).',
-      inputSchema: {
-        milestoneId: z.number().int(),
-        status: z.enum(['pending', 'completed']).optional(),
-      },
+      inputSchema: { milestoneId: z.number().int(), status: z.enum(['pending', 'completed']).optional() },
     },
     async ({ milestoneId, status }) =>
       executeTool({
@@ -508,6 +743,23 @@ export function createLifeFlowMcpServer(authContext) {
         moduleName: 'goals',
         summary: `Update milestone #${milestoneId}`,
         fn: () => updateMilestone(authContext.userId, milestoneId, status ? { status } : { toggle: true }),
+      })
+  );
+
+  server.registerTool(
+    'delete_goal',
+    {
+      description: 'Delete a goal (requires Admin writes + deletes enabled).',
+      inputSchema: { goalId: z.number().int() },
+    },
+    async ({ goalId }) =>
+      executeTool({
+        toolName: 'delete_goal',
+        actionType: 'write',
+        moduleName: 'goals',
+        summary: `Delete goal #${goalId}`,
+        isDelete: true,
+        fn: () => deleteGoal(authContext.userId, goalId),
       })
   );
 
@@ -559,7 +811,7 @@ export function createLifeFlowMcpServer(authContext) {
   server.registerTool(
     'delete_note',
     {
-      description: 'Delete a note (only if both MCP writes and MCP deletes are enabled in Admin Settings).',
+      description: 'Delete a note (requires Admin writes + deletes enabled).',
       inputSchema: { noteId: z.number().int() },
     },
     async ({ noteId }) =>
@@ -578,7 +830,7 @@ export function createLifeFlowMcpServer(authContext) {
     {
       description: 'Create or update a daily journal reflection entry.',
       inputSchema: {
-        entryDate: z.string().optional().describe('YYYY-MM-DD (defaults to today)'),
+        entryDate: z.string().optional(),
         accomplished: z.string().optional(),
         learned: z.string().optional(),
         improveNext: z.string().optional(),
@@ -593,6 +845,22 @@ export function createLifeFlowMcpServer(authContext) {
         moduleName: 'journal',
         summary: `Upsert journal entry for ${args.entryDate || 'today'}`,
         fn: () => upsertJournalEntry(authContext.userId, args, authContext.timezone),
+      })
+  );
+
+  server.registerTool(
+    'mark_notification_read',
+    {
+      description: 'Mark a notification as read.',
+      inputSchema: { notificationId: z.number().int() },
+    },
+    async ({ notificationId }) =>
+      executeTool({
+        toolName: 'mark_notification_read',
+        actionType: 'write',
+        moduleName: 'notifications',
+        summary: `Mark notification #${notificationId} read`,
+        fn: () => markNotificationRead(authContext.userId, notificationId),
       })
   );
 
@@ -613,6 +881,59 @@ export function createLifeFlowMcpServer(authContext) {
         moduleName: 'tasks',
         summary: `Record ${args.durationMinutes}m focus session`,
         fn: () => recordFocusSession(authContext.userId, args),
+      })
+  );
+
+  // ---- AI ORCHESTRATION MCP TOOLS ----
+  server.registerTool(
+    'ai_plan_goal_execution',
+    {
+      description: 'Generate a goal breakdown (milestones, tasks, habit). Set apply=true to persist it immediately (requires write + bulk permissions).',
+      inputSchema: {
+        prompt: z.string().min(1),
+        days: z.number().int().min(3).max(60).optional(),
+        apply: z.boolean().optional().default(false),
+        includeHabit: z.boolean().optional().default(true),
+      },
+    },
+    async ({ prompt, days, apply, includeHabit }) =>
+      executeTool({
+        toolName: 'ai_plan_goal_execution',
+        actionType: apply ? 'write' : 'read',
+        moduleName: 'goals',
+        summary: `${apply ? 'Generated and applied' : 'Previewed'} AI goal plan`,
+        isBulk: Boolean(apply),
+        fn: async () => {
+          const plan = await generateGoalPlan(authContext.userId, { prompt, days }, authContext.timezone);
+          if (!apply) return { previewOnly: true, plan };
+          return { applied: true, result: applyGoalPlan(authContext.userId, { ...plan, includeHabit }, authContext.timezone) };
+        },
+      })
+  );
+
+  server.registerTool(
+    'ai_smart_schedule_day',
+    {
+      description: 'Propose conflict-free calendar blocks for pending high-priority tasks. Set apply=true to schedule them (requires write + bulk permissions).',
+      inputSchema: {
+        date: z.string().optional(),
+        startHour: z.number().int().min(5).max(20).optional(),
+        endHour: z.number().int().min(8).max(23).optional(),
+        apply: z.boolean().optional().default(false),
+      },
+    },
+    async ({ date, startHour, endHour, apply }) =>
+      executeTool({
+        toolName: 'ai_smart_schedule_day',
+        actionType: apply ? 'write' : 'read',
+        moduleName: 'events',
+        summary: `${apply ? 'Scheduled' : 'Proposed'} smart daily blocks`,
+        isBulk: Boolean(apply),
+        fn: () => {
+          const proposal = generateDailySchedule(authContext.userId, { date, startHour, endHour }, authContext.timezone);
+          if (!apply) return { previewOnly: true, proposal };
+          return { applied: true, result: applyDailySchedule(authContext.userId, proposal.proposedBlocks) };
+        },
       })
   );
 

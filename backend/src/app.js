@@ -11,6 +11,7 @@ import tasksRoutes from './routes/tasksRoutes.js';
 import planningRoutes from './routes/planningRoutes.js';
 import workspaceRoutes from './routes/workspaceRoutes.js';
 import mcpHttpRoutes from './routes/mcpHttpRoutes.js';
+import aiRoutes from './routes/aiRoutes.js';
 import { getOpenApiSpec, getSwaggerHtml } from './docs/openapi.js';
 
 export function createApp() {
@@ -69,6 +70,7 @@ export function createApp() {
   app.use('/api/v1/auth', authLimiter, authRoutes);
   app.use('/api/v1/admin', adminRoutes);
   app.use('/api/v1/mcp', mcpHttpRoutes);
+  app.use('/api/v1/ai', aiRoutes);
   app.use('/api/v1', tasksRoutes);
   app.use('/api/v1', planningRoutes);
   app.use('/api/v1', workspaceRoutes);

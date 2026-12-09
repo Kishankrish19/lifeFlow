@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
+  Bot,
   CheckCircle2,
   Clock,
   Flame,
@@ -8,6 +9,7 @@ import {
   Plus,
   Sparkles,
   Target,
+  Timer,
   TrendingUp,
 } from 'lucide-react';
 import { Bar } from 'react-chartjs-2';
@@ -21,11 +23,14 @@ import {
 } from 'chart.js';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useToast } from '../context/ToastContext.jsx';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend);
 
 export function DashboardPage() {
-  const { user } = useAuth();
+  const { user, publicConfig } = useAuth();
+  const toast = useToast();
+  const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
@@ -44,20 +49,23 @@ export function DashboardPage() {
 
   async function handleToggleTask(taskId) {
     await apiRequest(`/tasks/${taskId}/toggle`, { method: 'PATCH' });
+    toast.success('Task status updated');
     loadDashboard();
   }
 
   async function handleLogHabit(habitId) {
     await apiRequest(`/habits/${habitId}/logs`, { method: 'POST', body: {} });
+    toast.success('Habit check-in updated');
     loadDashboard();
   }
 
   if (error) return <div className="alert alert-error">{error}</div>;
-  if (!data) return <div className="muted">Loading dashboard...</div>;
+  if (!data) return <div className="muted">Loading your workspace...</div>;
 
   const { stats, upcomingEvents, activeGoals, habits, recommendedTasks, weeklyTrend, gamification } = data;
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const todayCompletionPct = stats.tasksToday ? Math.round((stats.completedToday / stats.tasksToday) * 100) : 0;
 
   const chartData = {
     labels: weeklyTrend.map((d) => d.date.slice(5)),
@@ -65,7 +73,7 @@ export function DashboardPage() {
       {
         label: 'Tasks Completed',
         data: weeklyTrend.map((d) => d.tasksCompleted),
-        backgroundColor: 'rgba(99, 102, 241, 0.75)',
+        backgroundColor: 'rgba(99, 102, 241, 0.8)',
         borderRadius: 6,
       },
       {
@@ -79,12 +87,10 @@ export function DashboardPage() {
 
   return (
     <div className="grid" style={{ gap: 20 }}>
-      <div className="row-between" style={{ flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: '1.55rem' }}>
-            {greeting}, {user?.name}
-          </h1>
-          <div className="muted" style={{ fontSize: '0.92rem' }}>
+      {/* Hero Banner */}
+      <div className="hero-card row-between" style={{ flexWrap: 'wrap' }}>
+        <div style={{ flex: '1 1 320px' }}>
+          <div className="muted" style={{ fontSize: '0.84rem', marginBottom: 4 }}>
             {new Date().toLocaleDateString(undefined, {
               weekday: 'long',
               month: 'long',
@@ -92,12 +98,28 @@ export function DashboardPage() {
               year: 'numeric',
             })}
           </div>
+          <h1 style={{ margin: '0 0 8px', fontSize: '1.6rem' }}>
+            {greeting}, {user?.name}
+          </h1>
+          <div className="row" style={{ maxWidth: 420 }}>
+            <div className="progress-track" style={{ flex: 1 }}>
+              <div className="progress-fill" style={{ width: `${todayCompletionPct}%` }} />
+            </div>
+            <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
+              {todayCompletionPct}% today
+            </span>
+          </div>
         </div>
         <div className="row" style={{ flexWrap: 'wrap' }}>
           {gamification?.enabled && (
             <span className="badge" style={{ padding: '6px 12px' }}>
               <Sparkles size={14} /> {gamification.points} pts
             </span>
+          )}
+          {publicConfig.aiPlannerEnabled !== false && (
+            <Link to="/ai" className="btn btn-sm">
+              <Bot size={15} /> AI Planner
+            </Link>
           )}
           <Link to="/tasks" className="btn btn-primary btn-sm">
             <Plus size={15} /> Manage Tasks
@@ -110,40 +132,46 @@ export function DashboardPage() {
 
       {/* KPI Cards */}
       <div className="grid grid-4">
-        <div className="card">
-          <div className="muted" style={{ fontSize: '0.82rem' }}>Tasks Today</div>
-          <div style={{ fontSize: '1.7rem', fontWeight: 700, marginTop: 4 }}>
-            {stats.completedToday} / {stats.tasksToday}
-          </div>
-          <div className="muted" style={{ fontSize: '0.8rem', marginTop: 4 }}>
-            {stats.pendingCount} pending • {stats.overdueCount} overdue
-          </div>
-        </div>
-        <div className="card">
-          <div className="muted" style={{ fontSize: '0.82rem' }}>Habits Today</div>
-          <div style={{ fontSize: '1.7rem', fontWeight: 700, marginTop: 4 }}>
-            {stats.habitsCompletedToday} / {stats.activeHabitsCount}
-          </div>
-          <div className="muted" style={{ fontSize: '0.8rem', marginTop: 4 }}>
-            Daily routine check-ins
+        <div className="card row">
+          <div className="stat-icon"><CheckCircle2 size={19} /></div>
+          <div>
+            <div className="muted" style={{ fontSize: '0.8rem' }}>Tasks Today</div>
+            <div style={{ fontSize: '1.55rem', fontWeight: 700 }}>
+              {stats.completedToday} / {stats.tasksToday}
+            </div>
+            <div className="muted" style={{ fontSize: '0.76rem' }}>
+              {stats.pendingCount} pending • {stats.overdueCount} overdue
+            </div>
           </div>
         </div>
-        <div className="card">
-          <div className="muted" style={{ fontSize: '0.82rem' }}>Active Goals</div>
-          <div style={{ fontSize: '1.7rem', fontWeight: 700, marginTop: 4 }}>
-            {stats.activeGoalsCount}
+        <div className="card row">
+          <div className="stat-icon" style={{ color: 'var(--warning)', background: 'var(--warning-soft)' }}>
+            <Flame size={19} />
           </div>
-          <div className="muted" style={{ fontSize: '0.8rem', marginTop: 4 }}>
-            {stats.completedGoalsCount} completed overall
+          <div>
+            <div className="muted" style={{ fontSize: '0.8rem' }}>Habits Today</div>
+            <div style={{ fontSize: '1.55rem', fontWeight: 700 }}>
+              {stats.habitsCompletedToday} / {stats.activeHabitsCount}
+            </div>
+            <div className="muted" style={{ fontSize: '0.76rem' }}>Daily consistency</div>
           </div>
         </div>
-        <div className="card">
-          <div className="muted" style={{ fontSize: '0.82rem' }}>Weekly Focus & Output</div>
-          <div style={{ fontSize: '1.7rem', fontWeight: 700, marginTop: 4 }}>
-            {stats.weeklyFocusHours}h
+        <div className="card row">
+          <div className="stat-icon"><Target size={19} /></div>
+          <div>
+            <div className="muted" style={{ fontSize: '0.8rem' }}>Active Goals</div>
+            <div style={{ fontSize: '1.55rem', fontWeight: 700 }}>{stats.activeGoalsCount}</div>
+            <div className="muted" style={{ fontSize: '0.76rem' }}>{stats.completedGoalsCount} completed</div>
           </div>
-          <div className="muted" style={{ fontSize: '0.8rem', marginTop: 4 }}>
-            {stats.weeklyTasksCompleted} tasks completed (7d)
+        </div>
+        <div className="card row">
+          <div className="stat-icon" style={{ color: 'var(--info)', background: 'rgba(56, 189, 248, 0.14)' }}>
+            <Timer size={19} />
+          </div>
+          <div>
+            <div className="muted" style={{ fontSize: '0.8rem' }}>Weekly Focus</div>
+            <div style={{ fontSize: '1.55rem', fontWeight: 700 }}>{stats.weeklyFocusHours}h</div>
+            <div className="muted" style={{ fontSize: '0.76rem' }}>{stats.weeklyTasksCompleted} tasks (7d)</div>
           </div>
         </div>
       </div>
@@ -156,12 +184,10 @@ export function DashboardPage() {
               <TrendingUp size={18} color="var(--accent)" />
               <h3 style={{ margin: 0, fontSize: '1.05rem' }}>Smart Priority Queue</h3>
             </div>
-            <Link to="/tasks" className="muted" style={{ fontSize: '0.84rem' }}>
-              View all
-            </Link>
+            <Link to="/tasks" className="muted" style={{ fontSize: '0.84rem' }}>View all</Link>
           </div>
           {recommendedTasks.length === 0 ? (
-            <div className="muted">All caught up! Add a task to start planning.</div>
+            <div className="muted">All caught up! Add a task or use the AI Planner.</div>
           ) : (
             <div className="grid" style={{ gap: 10 }}>
               {recommendedTasks.map((t) => (
@@ -175,14 +201,23 @@ export function DashboardPage() {
                       <CheckCircle2 size={15} />
                     </button>
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, fontSize: '0.93rem' }}>{t.title}</div>
+                      <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>{t.title}</div>
                       <div className="muted" style={{ fontSize: '0.78rem' }}>
                         {t.dueDate ? `Due ${t.dueDate}` : 'No due date'} • {t.estimatedMinutes}m
-                        {t.goalName ? ` • Goal: ${t.goalName}` : ''}
+                        {t.goalName ? ` • ${t.goalName}` : ''}
                       </div>
                     </div>
                   </div>
-                  <span className={`badge badge-${t.priority.toLowerCase()}`}>{t.priority}</span>
+                  <div className="row">
+                    <span className={`badge badge-${t.priority.toLowerCase()}`}>{t.priority}</span>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => navigate(`/focus?taskId=${t.taskId}`)}
+                      title="Start Focus Session"
+                    >
+                      <Play size={13} />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -193,11 +228,9 @@ export function DashboardPage() {
         <div className="card">
           <div className="row-between" style={{ marginBottom: 14 }}>
             <h3 style={{ margin: 0, fontSize: '1.05rem' }}>7-Day Productivity Trend</h3>
-            <Link to="/analytics" className="muted" style={{ fontSize: '0.84rem' }}>
-              Full report
-            </Link>
+            <Link to="/analytics" className="muted" style={{ fontSize: '0.84rem' }}>Full report</Link>
           </div>
-          <div style={{ height: 220 }}>
+          <div style={{ height: 225 }}>
             <Bar
               data={chartData}
               options={{
@@ -215,7 +248,6 @@ export function DashboardPage() {
       </div>
 
       <div className="grid grid-3">
-        {/* Habit Quick Check-in */}
         <div className="card">
           <div className="row-between" style={{ marginBottom: 12 }}>
             <div className="row">
@@ -232,9 +264,7 @@ export function DashboardPage() {
                 <div key={h.habitId} className="card-subtle row-between">
                   <div>
                     <div style={{ fontWeight: 500, fontSize: '0.9rem' }}>{h.habitName}</div>
-                    <div className="muted" style={{ fontSize: '0.76rem' }}>
-                      Streak: {h.currentStreak}d
-                    </div>
+                    <div className="muted" style={{ fontSize: '0.76rem' }}>Streak: {h.currentStreak}d</div>
                   </div>
                   <button
                     className={`btn btn-sm ${h.completedToday ? 'btn-primary' : ''}`}
@@ -248,7 +278,6 @@ export function DashboardPage() {
           )}
         </div>
 
-        {/* Active Goals */}
         <div className="card">
           <div className="row-between" style={{ marginBottom: 12 }}>
             <div className="row">
@@ -276,7 +305,6 @@ export function DashboardPage() {
           )}
         </div>
 
-        {/* Upcoming Events */}
         <div className="card">
           <div className="row-between" style={{ marginBottom: 12 }}>
             <div className="row">

@@ -1,14 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { Award, Bot, Copy, Key, Plus, Trash2 } from 'lucide-react';
+import { Award, Bot, Copy, Key, Plus, Shield, Trash2, User } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
+import { useToast } from '../context/ToastContext.jsx';
 
-const MCP_MODULES = ['tasks', 'events', 'habits', 'goals', 'notes', 'journal'];
+const MCP_MODULES = [
+  'tasks',
+  'events',
+  'habits',
+  'goals',
+  'notes',
+  'journal',
+  'categories',
+  'notifications',
+];
 
 export function SettingsPage() {
   const { user, setUser, logout } = useAuth();
   const { theme, setTheme } = useTheme();
+  const toast = useToast();
+  const [tab, setTab] = useState('profile');
+
   const [name, setName] = useState(user?.name || '');
   const [timezone, setTimezone] = useState(user?.timezone || 'UTC');
   const [avatarUrl, setAvatarUrl] = useState(user?.avatarUrl || '');
@@ -28,8 +41,6 @@ export function SettingsPage() {
     allowedModules: [...MCP_MODULES],
   });
   const [revealedToken, setRevealedToken] = useState('');
-
-  const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
   async function loadExtras() {
@@ -55,23 +66,15 @@ export function SettingsPage() {
 
   async function saveProfile(e) {
     e.preventDefault();
-    setMsg('');
     setErr('');
     try {
       const updated = await apiRequest('/auth/me', {
         method: 'PUT',
-        body: {
-          name,
-          timezone,
-          avatarUrl,
-          theme,
-          gamificationEnabled,
-          notificationPrefs: prefs,
-        },
+        body: { name, timezone, avatarUrl, theme, gamificationEnabled, notificationPrefs: prefs },
       });
       setUser(updated);
       setTheme(updated.theme);
-      setMsg('Profile & preferences saved.');
+      toast.success('Profile & preferences saved');
     } catch (e) {
       setErr(e.message);
     }
@@ -79,12 +82,11 @@ export function SettingsPage() {
 
   async function changePassword(e) {
     e.preventDefault();
-    setMsg('');
     setErr('');
     try {
       await apiRequest('/auth/me/password', { method: 'PUT', body: passwords });
       setPasswords({ currentPassword: '', newPassword: '' });
-      setMsg('Password updated successfully.');
+      toast.success('Password updated');
     } catch (e) {
       setErr(e.message);
     }
@@ -95,11 +97,13 @@ export function SettingsPage() {
     if (!newCat.name.trim()) return;
     await apiRequest('/categories', { method: 'POST', body: newCat });
     setNewCat({ name: '', color: '#6366f1' });
+    toast.success('Category added');
     loadExtras();
   }
 
   async function deleteCategory(id) {
     await apiRequest(`/categories/${id}`, { method: 'DELETE' });
+    toast.info('Category removed');
     loadExtras();
   }
 
@@ -110,10 +114,20 @@ export function SettingsPage() {
       const created = await apiRequest('/mcp-tokens', { method: 'POST', body: newTokenForm });
       setRevealedToken(created.rawToken);
       setNewTokenForm({ name: '', canWrite: false, allowedModules: [...MCP_MODULES] });
+      toast.success('MCP token generated');
       loadExtras();
     } catch (e) {
       setErr(e.message);
     }
+  }
+
+  function toggleNewTokenModule(mod) {
+    setNewTokenForm((prev) => ({
+      ...prev,
+      allowedModules: prev.allowedModules.includes(mod)
+        ? prev.allowedModules.filter((m) => m !== mod)
+        : [...prev.allowedModules, mod],
+    }));
   }
 
   async function toggleMcpWrite(token) {
@@ -121,11 +135,13 @@ export function SettingsPage() {
       method: 'PATCH',
       body: { canWrite: !token.canWrite },
     });
+    toast.info('Updated token permissions');
     loadExtras();
   }
 
   async function revokeMcpToken(id) {
     await apiRequest(`/mcp-tokens/${id}`, { method: 'DELETE' });
+    toast.info('MCP token revoked');
     loadExtras();
   }
 
@@ -137,19 +153,32 @@ export function SettingsPage() {
   return (
     <div className="grid" style={{ gap: 20 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: '1.5rem' }}>Settings & Integrations</h1>
+        <h1 style={{ margin: 0, fontSize: '1.5rem' }}>Settings & MCP Access</h1>
         <div className="muted" style={{ fontSize: '0.9rem' }}>
-          Manage your profile, reminders, categories, achievements, and MCP AI tokens
+          Manage your workspace profile, security, categories, achievements, and AI MCP tokens
         </div>
       </div>
 
-      {msg && <div className="alert alert-success">{msg}</div>}
+      <div className="tabs">
+        <button className={`tab-btn ${tab === 'profile' ? 'active' : ''}`} onClick={() => setTab('profile')}>
+          <User size={15} /> Profile & Alerts
+        </button>
+        <button className={`tab-btn ${tab === 'security' ? 'active' : ''}`} onClick={() => setTab('security')}>
+          <Shield size={15} /> Security & Devices
+        </button>
+        <button className={`tab-btn ${tab === 'categories' ? 'active' : ''}`} onClick={() => setTab('categories')}>
+          <Award size={15} /> Categories & Badges
+        </button>
+        <button className={`tab-btn ${tab === 'mcp' ? 'active' : ''}`} onClick={() => setTab('mcp')}>
+          <Bot size={15} /> AI & MCP Tokens
+        </button>
+      </div>
+
       {err && <div className="alert alert-error">{err}</div>}
 
-      <div className="grid grid-2">
-        {/* Profile & Notification Preferences */}
-        <form className="card grid" onSubmit={saveProfile}>
-          <h3 style={{ margin: 0 }}>Profile & Preferences</h3>
+      {tab === 'profile' && (
+        <form className="card grid" onSubmit={saveProfile} style={{ maxWidth: 680 }}>
+          <h3 style={{ margin: 0 }}>Profile & Notification Preferences</h3>
           <div className="field">
             <label>Name</label>
             <input className="input" value={name} onChange={(e) => setName(e.target.value)} required />
@@ -158,7 +187,7 @@ export function SettingsPage() {
             <div className="field">
               <label>Theme</label>
               <select className="select" value={theme} onChange={(e) => setTheme(e.target.value)}>
-                <option value="dark">Dark (Blue/Purple)</option>
+                <option value="dark">Dark (Midnight Blue/Purple)</option>
                 <option value="light">Light</option>
               </select>
             </div>
@@ -197,45 +226,50 @@ export function SettingsPage() {
             <span>Enable optional gamification points & badges</span>
           </label>
 
-          <button type="submit" className="btn btn-primary">Save Preferences</button>
+          <button type="submit" className="btn btn-primary" style={{ justifySelf: 'start' }}>
+            Save Preferences
+          </button>
         </form>
+      )}
 
-        {/* Security & Categories */}
-        <div className="grid" style={{ gap: 16 }}>
-          <form className="card grid" onSubmit={changePassword}>
-            <h3 style={{ margin: 0 }}>Security & Sessions</h3>
-            <div className="field">
-              <label>Current Password</label>
-              <input
-                type="password"
-                className="input"
-                value={passwords.currentPassword}
-                onChange={(e) => setPasswords({ ...passwords, currentPassword: e.target.value })}
-                required
-              />
-            </div>
-            <div className="field">
-              <label>New Password (min 8 chars)</label>
-              <input
-                type="password"
-                className="input"
-                value={passwords.newPassword}
-                onChange={(e) => setPasswords({ ...passwords, newPassword: e.target.value })}
-                minLength={8}
-                required
-              />
-            </div>
-            <div className="row-between">
-              <button type="submit" className="btn btn-primary btn-sm">Update Password</button>
-              <button type="button" className="btn btn-danger btn-sm" onClick={handleLogoutAll}>
-                Revoke All Devices
-              </button>
-            </div>
-          </form>
+      {tab === 'security' && (
+        <form className="card grid" onSubmit={changePassword} style={{ maxWidth: 560 }}>
+          <h3 style={{ margin: 0 }}>Password & Active Devices</h3>
+          <div className="field">
+            <label>Current Password</label>
+            <input
+              type="password"
+              className="input"
+              value={passwords.currentPassword}
+              onChange={(e) => setPasswords({ ...passwords, currentPassword: e.target.value })}
+              required
+            />
+          </div>
+          <div className="field">
+            <label>New Password (min 8 chars)</label>
+            <input
+              type="password"
+              className="input"
+              value={passwords.newPassword}
+              onChange={(e) => setPasswords({ ...passwords, newPassword: e.target.value })}
+              minLength={8}
+              required
+            />
+          </div>
+          <div className="row-between">
+            <button type="submit" className="btn btn-primary btn-sm">Update Password</button>
+            <button type="button" className="btn btn-danger btn-sm" onClick={handleLogoutAll}>
+              Revoke All Refresh Sessions
+            </button>
+          </div>
+        </form>
+      )}
 
+      {tab === 'categories' && (
+        <div className="grid" style={{ gap: 18 }}>
           <div className="card">
             <h3 style={{ marginTop: 0 }}>Task Categories</h3>
-            <form className="row" onSubmit={addCategory} style={{ marginBottom: 12 }}>
+            <form className="row" onSubmit={addCategory} style={{ marginBottom: 12, maxWidth: 420 }}>
               <input
                 className="input"
                 placeholder="New category..."
@@ -265,129 +299,148 @@ export function SettingsPage() {
               ))}
             </div>
           </div>
-        </div>
-      </div>
 
-      {/* Gamification */}
-      {gamification?.enabled && (
-        <div className="card">
-          <div className="row-between" style={{ marginBottom: 12 }}>
-            <div className="row">
-              <Award size={18} color="var(--warning)" />
-              <h3 style={{ margin: 0 }}>Achievements</h3>
-            </div>
-            <span className="badge">{gamification.points} Total Points</span>
-          </div>
-          <div className="grid grid-3">
-            {gamification.achievements.map((a) => (
-              <div key={a.key} className="card-subtle" style={{ opacity: a.unlocked ? 1 : 0.55 }}>
-                <div className="row-between">
-                  <strong>{a.name}</strong>
-                  <span className={`badge ${a.unlocked ? 'badge-success' : ''}`}>
-                    {a.unlocked ? 'Unlocked' : `${a.points} pts`}
-                  </span>
+          {gamification?.enabled && (
+            <div className="card">
+              <div className="row-between" style={{ marginBottom: 12 }}>
+                <div className="row">
+                  <Award size={18} color="var(--warning)" />
+                  <h3 style={{ margin: 0 }}>Achievements</h3>
                 </div>
-                <div className="muted" style={{ fontSize: '0.82rem', marginTop: 4 }}>{a.description}</div>
+                <span className="badge">{gamification.points} Total Points</span>
               </div>
-            ))}
-          </div>
+              <div className="grid grid-3">
+                {gamification.achievements.map((a) => (
+                  <div key={a.key} className="card-subtle" style={{ opacity: a.unlocked ? 1 : 0.55 }}>
+                    <div className="row-between">
+                      <strong>{a.name}</strong>
+                      <span className={`badge ${a.unlocked ? 'badge-success' : ''}`}>
+                        {a.unlocked ? 'Unlocked' : `${a.points} pts`}
+                      </span>
+                    </div>
+                    <div className="muted" style={{ fontSize: '0.82rem', marginTop: 4 }}>{a.description}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* MCP Tokens & Audit Log */}
-      <div className="card grid" style={{ gap: 16 }}>
-        <div className="row">
-          <Bot size={20} color="var(--accent)" />
-          <div>
-            <h3 style={{ margin: 0 }}>MCP Server Tokens (AI Assistant Access)</h3>
-            <div className="muted" style={{ fontSize: '0.84rem' }}>
-              Connect AI clients via HTTP (<code>/api/v1/mcp</code>) or stdio (<code>LIFEFLOW_MCP_TOKEN</code>).
-              Write access also requires Admin permission.
+      {tab === 'mcp' && (
+        <div className="card grid" style={{ gap: 16 }}>
+          <div className="row">
+            <Bot size={20} color="var(--accent)" />
+            <div>
+              <h3 style={{ margin: 0 }}>MCP Server Tokens (AI Assistant Access)</h3>
+              <div className="muted" style={{ fontSize: '0.84rem' }}>
+                HTTP endpoint: <code>/api/v1/mcp</code> • Stdio env: <code>LIFEFLOW_MCP_TOKEN</code>.
+                AI write actions require both token write scope and Admin approval.
+              </div>
             </div>
           </div>
-        </div>
 
-        {revealedToken && (
-          <div className="alert alert-success row-between">
-            <span style={{ wordBreak: 'break-all' }}>
-              <strong>Copy your MCP token now (shown once):</strong> <code>{revealedToken}</code>
-            </span>
-            <button
-              className="btn btn-sm"
-              onClick={() => navigator.clipboard?.writeText(revealedToken)}
-            >
-              <Copy size={14} /> Copy
-            </button>
-          </div>
-        )}
+          {revealedToken && (
+            <div className="alert alert-success row-between">
+              <span style={{ wordBreak: 'break-all' }}>
+                <strong>Copy your MCP token now (shown once):</strong> <code>{revealedToken}</code>
+              </span>
+              <button
+                className="btn btn-sm"
+                onClick={() => {
+                  navigator.clipboard?.writeText(revealedToken);
+                  toast.success('Copied MCP token');
+                }}
+              >
+                <Copy size={14} /> Copy
+              </button>
+            </div>
+          )}
 
-        <form className="grid grid-3" onSubmit={createMcpToken} style={{ alignItems: 'end' }}>
-          <div className="field">
-            <label>Token Label</label>
-            <input
-              className="input"
-              placeholder="e.g. Claude Desktop / LifeFlow AI"
-              value={newTokenForm.name}
-              onChange={(e) => setNewTokenForm({ ...newTokenForm, name: e.target.value })}
-              required
-            />
-          </div>
-          <label className="row" style={{ cursor: 'pointer', paddingBottom: 8 }}>
-            <input
-              type="checkbox"
-              checked={newTokenForm.canWrite}
-              onChange={(e) => setNewTokenForm({ ...newTokenForm, canWrite: e.target.checked })}
-            />
-            <span>Permit AI to alter/update my data</span>
-          </label>
-          <button type="submit" className="btn btn-primary">
-            <Key size={15} /> Generate MCP Token
-          </button>
-        </form>
-
-        {mcpTokens.length > 0 && (
-          <div className="grid" style={{ gap: 8 }}>
-            {mcpTokens.map((t) => (
-              <div key={t.mcpTokenId} className="card-subtle row-between" style={{ flexWrap: 'wrap' }}>
-                <div>
-                  <strong>{t.name}</strong>{' '}
-                  <code className="muted" style={{ fontSize: '0.8rem' }}>{t.tokenPrefix}...</code>
-                  <div className="muted" style={{ fontSize: '0.78rem' }}>
-                    Permissions: {t.canWrite ? 'Read + Write' : 'Read-Only'}
-                    {t.lastUsedAt ? ` • Last used ${new Date(t.lastUsedAt).toLocaleString()}` : ''}
-                  </div>
-                </div>
-                <div className="row">
-                  <button className="btn btn-sm" onClick={() => toggleMcpWrite(t)}>
-                    {t.canWrite ? 'Switch to Read-Only' : 'Allow Write'}
-                  </button>
-                  <button className="btn btn-sm btn-danger" onClick={() => revokeMcpToken(t.mcpTokenId)}>
-                    <Trash2 size={14} />
-                  </button>
-                </div>
+          <form className="grid" onSubmit={createMcpToken} style={{ gap: 12 }}>
+            <div className="grid grid-3" style={{ alignItems: 'end' }}>
+              <div className="field">
+                <label>Token Label</label>
+                <input
+                  className="input"
+                  placeholder="e.g. Claude Desktop / Personal AI"
+                  value={newTokenForm.name}
+                  onChange={(e) => setNewTokenForm({ ...newTokenForm, name: e.target.value })}
+                  required
+                />
               </div>
-            ))}
-          </div>
-        )}
+              <label className="row" style={{ cursor: 'pointer', paddingBottom: 8 }}>
+                <input
+                  type="checkbox"
+                  checked={newTokenForm.canWrite}
+                  onChange={(e) => setNewTokenForm({ ...newTokenForm, canWrite: e.target.checked })}
+                />
+                <span>Permit AI to alter/update my data</span>
+              </label>
+              <button type="submit" className="btn btn-primary">
+                <Key size={15} /> Generate MCP Token
+              </button>
+            </div>
+            <div className="field">
+              <label>Allowed Modules for this Token</label>
+              <div className="row" style={{ flexWrap: 'wrap' }}>
+                {MCP_MODULES.map((m) => (
+                  <button
+                    type="button"
+                    key={m}
+                    className={`btn btn-sm ${newTokenForm.allowedModules.includes(m) ? 'btn-primary' : ''}`}
+                    onClick={() => toggleNewTokenModule(m)}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </form>
 
-        {mcpAudit.length > 0 && (
-          <div>
-            <h4 style={{ margin: '8px 0' }}>Recent AI Activity Log</h4>
-            <div className="grid" style={{ gap: 6 }}>
-              {mcpAudit.slice(0, 10).map((l) => (
-                <div key={l.logId} className="card-subtle row-between" style={{ padding: '8px 12px', fontSize: '0.84rem' }}>
+          {mcpTokens.length > 0 && (
+            <div className="grid" style={{ gap: 8 }}>
+              {mcpTokens.map((t) => (
+                <div key={t.mcpTokenId} className="card-subtle row-between" style={{ flexWrap: 'wrap' }}>
                   <div>
-                    <strong>{l.toolName}</strong> ({l.actionType}/{l.moduleName}) — {l.summary}
+                    <strong>{t.name}</strong>{' '}
+                    <code className="muted" style={{ fontSize: '0.8rem' }}>{t.tokenPrefix}...</code>
+                    <div className="muted" style={{ fontSize: '0.78rem' }}>
+                      {t.canWrite ? 'Read + Write' : 'Read-Only'} • Modules: {t.allowedModules.join(', ')}
+                    </div>
                   </div>
-                  <span className={`badge ${l.status === 'success' ? 'badge-success' : 'badge-high'}`}>
-                    {l.status}
-                  </span>
+                  <div className="row">
+                    <button className="btn btn-sm" onClick={() => toggleMcpWrite(t)}>
+                      {t.canWrite ? 'Switch to Read-Only' : 'Allow Write'}
+                    </button>
+                    <button className="btn btn-sm btn-danger" onClick={() => revokeMcpToken(t.mcpTokenId)}>
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
-          </div>
-        )}
-      </div>
+          )}
+
+          {mcpAudit.length > 0 && (
+            <div>
+              <h4 style={{ margin: '8px 0' }}>Your Recent AI Activity Log</h4>
+              <div className="grid" style={{ gap: 6 }}>
+                {mcpAudit.slice(0, 12).map((l) => (
+                  <div key={l.logId} className="card-subtle row-between" style={{ padding: '8px 12px', fontSize: '0.84rem' }}>
+                    <div>
+                      <strong>{l.toolName}</strong> ({l.actionType}/{l.moduleName}) — {l.summary}
+                    </div>
+                    <span className={`badge ${l.status === 'success' ? 'badge-success' : 'badge-high'}`}>
+                      {l.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,19 +1,28 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Pause, Play, RotateCcw, Square } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useToast } from '../context/ToastContext.jsx';
+
+const PRESETS = [
+  { label: 'Classic 25/5', focus: 25, brk: 5 },
+  { label: 'Deep Work 50/10', focus: 50, brk: 10 },
+  { label: 'Sprint 15/3', focus: 15, brk: 3 },
+];
 
 export function FocusTimerPage() {
   const { publicConfig } = useAuth();
+  const toast = useToast();
+  const [params] = useSearchParams();
   const [focusMinutes, setFocusMinutes] = useState(publicConfig.defaultFocusMinutes || 25);
   const [breakMinutes, setBreakMinutes] = useState(publicConfig.defaultBreakMinutes || 5);
-  const [mode, setMode] = useState('focus'); // focus | short_break
+  const [mode, setMode] = useState('focus');
   const [secondsLeft, setSecondsLeft] = useState((publicConfig.defaultFocusMinutes || 25) * 60);
   const [running, setRunning] = useState(false);
-  const [selectedTaskId, setSelectedTaskId] = useState('');
+  const [selectedTaskId, setSelectedTaskId] = useState(params.get('taskId') || '');
   const [tasks, setTasks] = useState([]);
   const [sessions, setSessions] = useState([]);
-  const [statusMsg, setStatusMsg] = useState('');
   const startedAtRef = useRef(null);
 
   async function loadData() {
@@ -57,7 +66,7 @@ export function FocusTimerPage() {
         completed: true,
       },
     });
-    setStatusMsg(`Recorded ${duration}-minute ${mode === 'focus' ? 'focus' : 'break'} session!`);
+    toast.success(`Recorded ${duration}-minute ${mode === 'focus' ? 'focus' : 'break'} session!`);
     startedAtRef.current = null;
     loadData();
     const nextMode = mode === 'focus' ? 'short_break' : 'focus';
@@ -66,23 +75,26 @@ export function FocusTimerPage() {
   }
 
   function startTimer() {
-    setStatusMsg('');
     if (!startedAtRef.current) startedAtRef.current = new Date().toISOString();
     setRunning(true);
   }
 
-  function resetTimer(targetMode = mode) {
+  function resetTimer(targetMode = mode, fMin = focusMinutes, bMin = breakMinutes) {
     setRunning(false);
     startedAtRef.current = null;
     setMode(targetMode);
-    setSecondsLeft((targetMode === 'focus' ? Number(focusMinutes) : Number(breakMinutes)) * 60);
+    setSecondsLeft((targetMode === 'focus' ? Number(fMin) : Number(bMin)) * 60);
+  }
+
+  function applyPreset(p) {
+    setFocusMinutes(p.focus);
+    setBreakMinutes(p.brk);
+    resetTimer('focus', p.focus, p.brk);
   }
 
   async function logCompletedNow() {
-    const elapsedMin = Math.max(
-      1,
-      Math.round(((mode === 'focus' ? focusMinutes : breakMinutes) * 60 - secondsLeft) / 60) || Number(focusMinutes)
-    );
+    const totalSec = (mode === 'focus' ? Number(focusMinutes) : Number(breakMinutes)) * 60;
+    const elapsedMin = Math.max(1, Math.round((totalSec - secondsLeft) / 60) || Number(focusMinutes));
     await apiRequest('/focus/sessions', {
       method: 'POST',
       body: {
@@ -93,20 +105,35 @@ export function FocusTimerPage() {
         completed: true,
       },
     });
-    setRunning(false);
-    startedAtRef.current = null;
-    setStatusMsg(`Saved ${elapsedMin}-minute session.`);
-    loadData();
+    toast.success(`Saved ${elapsedMin}-minute session`);
     resetTimer(mode);
+    loadData();
   }
+
+  const totalDurationSec = Math.max(1, (mode === 'focus' ? Number(focusMinutes) : Number(breakMinutes)) * 60);
+  const progressRatio = Math.max(0, Math.min(1, secondsLeft / totalDurationSec));
+  const radius = 92;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset = circumference * (1 - progressRatio);
 
   const mins = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const secs = String(secondsLeft % 60).padStart(2, '0');
+  const totalFocusMinutes = sessions
+    .filter((s) => s.sessionType === 'focus' && s.completed)
+    .reduce((sum, s) => sum + s.durationMinutes, 0);
 
   return (
     <div className="grid grid-2" style={{ gap: 20, alignItems: 'start' }}>
       <div className="card" style={{ textAlign: 'center', padding: 28 }}>
-        <div className="row" style={{ justifyContent: 'center', marginBottom: 16 }}>
+        <div className="row" style={{ justifyContent: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
+          {PRESETS.map((p) => (
+            <button key={p.label} className="btn btn-sm" onClick={() => applyPreset(p)}>
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="row" style={{ justifyContent: 'center', marginBottom: 14 }}>
           <button
             className={`btn btn-sm ${mode === 'focus' ? 'btn-primary' : ''}`}
             onClick={() => resetTimer('focus')}
@@ -121,16 +148,47 @@ export function FocusTimerPage() {
           </button>
         </div>
 
-        <div
-          style={{
-            fontSize: '4rem',
-            fontWeight: 800,
-            letterSpacing: '0.04em',
-            margin: '18px 0',
-            color: 'var(--accent)',
-          }}
-        >
-          {mins}:{secs}
+        {/* SVG Circular Progress Ring */}
+        <div style={{ position: 'relative', width: 220, height: 220, margin: '10px auto 18px' }}>
+          <svg width="220" height="220" style={{ transform: 'rotate(-90deg)' }}>
+            <circle
+              cx="110"
+              cy="110"
+              r={radius}
+              fill="none"
+              stroke="var(--border-strong)"
+              strokeWidth="10"
+            />
+            <circle
+              cx="110"
+              cy="110"
+              r={radius}
+              fill="none"
+              stroke={mode === 'focus' ? 'var(--accent)' : 'var(--success)'}
+              strokeWidth="10"
+              strokeLinecap="round"
+              strokeDasharray={circumference}
+              strokeDashoffset={strokeDashoffset}
+              style={{ transition: 'stroke-dashoffset 0.4s linear' }}
+            />
+          </svg>
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'grid',
+              placeItems: 'center',
+            }}
+          >
+            <div>
+              <div style={{ fontSize: '2.7rem', fontWeight: 800, fontFamily: 'JetBrains Mono, monospace' }}>
+                {mins}:{secs}
+              </div>
+              <div className="muted" style={{ fontSize: '0.78rem', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                {mode === 'focus' ? 'Deep Focus' : 'Recovery Break'}
+              </div>
+            </div>
+          </div>
         </div>
 
         <div className="row" style={{ justifyContent: 'center', marginBottom: 20 }}>
@@ -150,8 +208,6 @@ export function FocusTimerPage() {
             <Square size={16} /> Save & Finish
           </button>
         </div>
-
-        {statusMsg && <div className="alert alert-success" style={{ marginBottom: 14 }}>{statusMsg}</div>}
 
         <div className="grid grid-3" style={{ textAlign: 'left' }}>
           <div className="field">
@@ -199,7 +255,10 @@ export function FocusTimerPage() {
       </div>
 
       <div className="card">
-        <h3 style={{ marginTop: 0 }}>Recent Focus Sessions</h3>
+        <div className="row-between" style={{ marginBottom: 14 }}>
+          <h3 style={{ margin: 0 }}>Session History</h3>
+          <span className="badge">{totalFocusMinutes}m focused</span>
+        </div>
         {sessions.length === 0 ? (
           <div className="muted">No completed sessions yet.</div>
         ) : (

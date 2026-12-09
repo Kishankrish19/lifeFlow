@@ -56,8 +56,13 @@ npm run dev:frontend
 
 ---
 
-## Running Tests
+## Running Tests & Project Reports
 ```bash
 npm run test:backend
 npm run build:frontend
 ```
+
+Detailed documentation is available in `reports/`:
+- [Development & Architecture Report](reports/DEVELOPMENT_REPORT.md)
+- [REST & MCP API Reference Report](reports/API_REFERENCE_REPORT.md)
+- [Testing & Verification Report](reports/TESTING_REPORT.md)
